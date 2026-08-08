@@ -1,0 +1,10 @@
+# MATLAB autosaves
+*.asv
+*.m~
+*.autosave
+slprj/
+
+# Written by runStudy.m and designIteration.m every run. Regenerate in
+# seconds, so tracking them just makes noise in every diff.
+*.csv
+*.mat
