@@ -2,9 +2,9 @@ function R = cycleSolve(cfg)
 % CYCLESOLVE    Solve a reheat-regenerative Rankine cycle with N open
 % feedwater heaters.
 %
-% Handles any number of heaters at any pressures, with reheat anywhere in
-% the expansion or absent entirely. Everything is per kg entering the first
-% turbine; mass flow only shows up at the very end.
+% Handles any number of heaters at any pressures, with reheat anywhere in the
+% expansion or absent entirely. Everything is per kg entering the first turbine;
+% mass flow only shows up at the very end.
 %
 % Returns R with fields:
 %   R.eta       thermal efficiency
@@ -29,8 +29,8 @@ N       = cfg.N;
 R.ok    = true; R.msg = '';
 
 % ===== Validity ==========================================================
-% Bail out early on a config that is not physically feasible, so the sweeps
-% and the optimizer can skip it instead of chasing garbage numbers.
+% Bail out early on a config that is not physically feasible, so the sweeps and
+% the optimizer can skip it instead of chasing garbage numbers.
 
 % Ensure proper pressure gradient
 if any(diff([cfg.Psg cfg.Pext cfg.Pcond]) >= 0)
@@ -55,29 +55,29 @@ s_pumpIn    = zeros(1,nP);  s_pumpOut = zeros(1,nP); % Initialize pump entropies
 
 % Loop through each pump
 for j = 1:nP
-    % Inlet is always saturated liquid - either the condenser exit or an
-    % OFWH exit - so pressure alone fixes the enthalpy and entropy
+    % Inlet is always saturated liquid - either the condenser exit or an OFWH
+    % exit - so pressure alone fixes the enthalpy and entropy
     h_pumpIn(j) = P.hf(pumpFrom(j));
     s_pumpIn(j) = P.sf(pumpFrom(j));
 
-    % Ideal (isentropic) exit enthalpy. Exact route is an XSteam lookup at
-    % the exit pressure and the inlet entropy; otherwise use the
-    % incompressible-liquid approximation w = vf*dP
+    % Ideal (isentropic) exit enthalpy. Exact route is an XSteam lookup at the
+    % exit pressure and the inlet entropy; otherwise use the incompressible-
+    % liquid approximation w = vf*dP
     if cfg.pumpExact
         hs = P.h_ps(pumpTo(j), s_pumpIn(j));
     else
         hs = h_pumpIn(j) + P.vf(pumpFrom(j)) * (pumpTo(j) - pumpFrom(j));
     end
 
-    % Account for isentropic efficiency of pump - real pump takes MORE work
-    % than ideal, so the ideal enthalpy rise gets divided by eta_p
+    % Account for isentropic efficiency of pump - real pump takes MORE work than
+    % ideal, so the ideal enthalpy rise gets divided by eta_p
     h_pumpOut(j) = h_pumpIn(j) + (hs - h_pumpIn(j)) / cfg.eta_p;
     s_pumpOut(j) = P.s_ph(pumpTo(j), h_pumpOut(j));
 end
 
 % Feedwater entering heater i comes from pump index N+1-i. The heaters are
-% numbered high pressure first, the pumps low pressure first, so the
-% indexing runs backwards between the two.
+% numbered high pressure first, the pumps low pressure first, so the indexing
+% runs backwards between the two.
 hFeedIn = zeros(1,N);  sFeedIn = zeros(1,N); % Initialize enthalpy, entropy arrays
 for i = 1:N
     hFeedIn(i) = h_pumpOut(N+1-i);
@@ -89,9 +89,9 @@ hSteamGenIn = h_pumpOut(nP);
 sSteamGenIn = s_pumpOut(nP);
 
 % ===== Expansion =========================================================
-% Breakpoints: every extraction pressure plus the reheat pressure,
-% descending. A shared pressure (cfg.Prh equal to one of cfg.Pext) appears
-% only once, and extraction is taken there BEFORE reheating.
+% Breakpoints: every extraction pressure plus the reheat pressure, descending. A
+% shared pressure (cfg.Prh equal to one of cfg.Pext) appears only once, and
+% extraction is taken there BEFORE reheating.
 bp = cfg.Pext;  % working copy of the breakpoints - Prh may get spliced in
 
 % If the cycle is reheated and Prh is not already one of the extraction
@@ -116,8 +116,8 @@ segExitP = zeros(1,nSeg);
 hExt = nan(1,N);  sExt = nan(1,N);
 hRhIn = NaN; hRhOut = NaN; sRhIn = NaN; sRhOut = NaN; Prh_used = NaN;
 
-% Walk the expansion one turbine segment at a time. h and s carry over from
-% the previous exit, so each segment starts where the last one ended.
+% Walk the expansion one turbine segment at a time. h and s carry over from the
+% previous exit, so each segment starts where the last one ended.
 for k = 1:nSeg
     Pout = pathP(k+1); % Exit pressure of this segment
 
@@ -131,16 +131,16 @@ for k = 1:nSeg
 
     segOut(k) = h;  sSegOut(k) = s; % Store the real exit state
 
-    % Is there an extraction at this segment's exit pressure? If so, the
-    % bleed leaves at exactly this state
+    % Is there an extraction at this segment's exit pressure? If so, the bleed
+    % leaves at exactly this state
     idx = find(abs(cfg.Pext - Pout) < tol, 1);
     if ~isempty(idx)
         hExt(idx) = h;  sExt(idx) = s;
     end
 
-    % Is the reheater at this pressure, and not already used? Order matters
-    % here - this sits after the extraction block, so at a shared pressure
-    % the bleed is taken from the HP exhaust, not from reheated steam
+    % Is the reheater at this pressure, and not already used? Order matters here
+    % - this sits after the extraction block, so at a shared pressure the bleed
+    % is taken from the HP exhaust, not from reheated steam
     if ~isempty(cfg.Prh) && abs(Pout - cfg.Prh) < tol && isnan(hRhIn)
         % State entering the reheater, plus the pressure it happened at
         hRhIn = h;  sRhIn = s;  Prh_used = Pout;
@@ -158,14 +158,13 @@ hExhaust = h;  sExhaust = s;
 R.x_exit = P.x_ph(cfg.Pcond, hExhaust);
 
 % ===== Property range guard ==============================================
-% XSteam says "outside the range I cover" by returning NaN instead of
-% raising an error, and that NaN then walks silently into eta and the
-% conservation checks, which come back NaN while R.ok is still true. A
-% sweep that hits it just stops drawing and says nothing about why.
+% XSteam says "out of my range" by returning NaN, not by erroring, and that NaN
+% walks silently into eta and the checks - which come back NaN while R.ok is
+% still true. A sweep that hits it just stops drawing.
 %
-% The usual culprit is temperature. IF-97 only defines its high temperature
-% region (800-2000 degC) BELOW 10 MPa, so asking for 1200 degC at 10 MPa or
-% above returns NaN. Catch it here and fail loudly instead.
+% Usually the temperature. We found that IF-97 only defines its high temperature
+% region (800-2000 degC) BELOW 10 MPa, so asking for 1200 degC at 10 MPa or above
+% returns NaN. Catch the NaN here and fail loudly instead of letting it spread.
 if any(~isfinite([hTurbIn sTurbIn segOut sSegOut hExhaust sExhaust ...
                   h_pumpOut s_pumpOut]))
     R.ok = false;
@@ -187,8 +186,8 @@ for i = 1:N
     % Heater exit is saturated liquid at the extraction pressure
     hSat  = P.hf(cfg.Pext(i));
 
-    % Energy balance on the heater, solved for the bleed fraction:
-    % y*hExt + (F-y)*hFeed = F*hSat
+    % Energy balance on the heater, solved for the bleed fraction: y*hExt +
+    % (F-y)*hFeed = F*hSat
     y(i)  = F(i) * (hSat - hFeedIn(i)) / (hExt(i) - hFeedIn(i));
 
     % Whatever is left carries on to the next turbine segment
@@ -205,28 +204,26 @@ if any(y < 0) || any(y > 1) || F(end) <= 0
 end
 
 % ===== Flow fraction in each segment =====================================
-% Segment k carries whatever flow has not been bled off ABOVE its exit.
-% The inequality is strictly greater than on purpose: a bleed taken at
-% exactly segExitP(k) leaves at the END of segment k, so that steam still
-% did work inside the segment. Using >= would quietly undercount HP turbine
-% work. The +tol guards float equality when Prh == Pext(1).
+% Segment k carries whatever has not been bled off BEFORE its exit. Strictly
+% greater than on purpose - a bleed at exactly segExitP(k) leaves at the END of
+% segment k, so that steam still did work inside it. Using >= would quietly
+% undercount HP turbine work. +tol guards float equality when Prh == Pext(1).
 segFrac = zeros(1,nSeg);
 for k = 1:nSeg
     segFrac(k) = 1 - sum(y(cfg.Pext > segExitP(k) + tol));
 end
 
-% Flow fraction through the reheater. Note the -tol instead of +tol: a
-% bleed at exactly Prh is taken before the steam reaches the reheater, so
-% here it DOES get subtracted.
+% Flow fraction through the reheater. Note the -tol instead of +tol: a bleed at
+% exactly Prh is taken before the steam reaches the reheater, so here it DOES
+% get subtracted.
 if ~isnan(Prh_used)
     fracRh = 1 - sum(y(cfg.Pext > Prh_used - tol));
 else
     fracRh = 0; % No reheater in this config, so nothing flows through one
 end
 
-% Pump j feeds heater i = N+1-j and so carries F(i+1). The last pump sits
-% after every heater has had its bleed, so it carries the full 1 kg back to
-% the steam generator.
+% Pump j feeds heater i = N+1-j, so it carries F(i+1). The last pump is after
+% every bleed, so it carries the full 1 kg.
 pumpFrac = zeros(1,nP);
 for j = 1:N
     pumpFrac(j) = F(N+2-j);
@@ -244,8 +241,8 @@ wPump = sum(pumpFrac .* (h_pumpOut - h_pumpIn));
 % Net work
 wNet  = wTurb - wPump;
 
-% Heat transfer into the system from the hot reservoir. Full 1 kg goes
-% through the steam generator, so no fraction on this one.
+% Heat transfer into the system from the hot reservoir. Full 1 kg goes through
+% the steam generator, so no fraction on this one.
 qSteamGen = hTurbIn - hSteamGenIn;
 % Initialize reheat to zero
 qReheat = 0;
@@ -254,8 +251,8 @@ qReheat = 0;
 if ~isnan(hRhIn), qReheat = fracRh * (hRhOut - hRhIn); end
 qIn  = qSteamGen + qReheat;
 
-% Heat transfer out of the system to the cold reservoir. Only the steam
-% that survived every extraction reaches the condenser.
+% Heat transfer out of the system to the cold reservoir. Only the steam that
+% survived every extraction reaches the condenser.
 qOut = F(end) * (hExhaust - P.hf(cfg.Pcond));
 
 % Assign output details
@@ -267,12 +264,12 @@ R.etaCarnot = 1 - cfg.TL/cfg.TH;    % Benchmark between the two reservoirs
 R.etaII = R.eta / R.etaCarnot;      % Second-law efficiency
 
 % ===== Entropy generation ================================================
-% One sigma per component, all per kg of the basis flow and all weighted
-% the same way as the energy terms above. Every one should come out >= 0.
+% One sigma per component, all per kg of the basis flow and all weighted the
+% same way as the energy terms above. Every one should come out >= 0.
 sig = struct();
 
-% Steam generator: entropy the steam picks up, minus the entropy that arrived with
-% the heat. The Q/TH term uses the RESERVOIR temperature, not the steam
+% Steam generator: entropy the steam picks up, minus the entropy that arrived
+% with the heat. The Q/TH term uses the RESERVOIR temperature, not the steam
 % temperature, which is exactly why this term dominates the whole cycle.
 sig.steamGen = (sTurbIn - sSteamGenIn) - qSteamGen/cfg.TH;
 
@@ -301,9 +298,9 @@ for i = 1:N
     sig.(sprintf('fwh%d',i)) = sOut - sIn;
 end
 
-% Condenser: entropy the steam gives up, plus what the cold reservoir
-% receives. With dTapproach = 0 the two cancel and this comes out at 0,
-% which shows condenser irreversibility is purely a finite-dT effect.
+% Condenser: entropy the steam gives up, plus what the cold reservoir receives.
+% With dTapproach = 0 the two cancel and this comes out at 0, which shows
+% condenser irreversibility is purely a finite-dT effect.
 sig.condenser = F(end)*(P.sf(cfg.Pcond) - sExhaust) + qOut/cfg.TL;
 
 % Assign output
@@ -323,10 +320,10 @@ R.checks.entropy   = sigTot - (qOut/cfg.TL - qIn/cfg.TH);   % entropy is a prope
 R.checks.minSigma  = min(struct2array_compat(sig));         % second law, per component
 
 % ===== State table =======================================================
-% stateIdx carries the row numbers of the states that pair up across a
-% feedwater heater - extraction i leaves the turbine and comes back as the
-% exit of heater i. The solver does not need it, but plotCycle does, and
-% working it out here beats pattern matching the labels later.
+% stateIdx holds the row numbers that pair up across a heater - extraction i
+% leaves the turbine and comes back as the exit of heater i. The solver does not
+% need it, plotCycle does, and working it out here beats pattern matching the
+% labels later.
 [R.states, R.stateIdx] = buildStateTable(cfg, P, hTurbIn, sTurbIn, ...
     segIn, segOut, sSegIn, sSegOut, segExitP, hRhIn, hRhOut, sRhIn, ...
     sRhOut, Prh_used, h_pumpIn, h_pumpOut, s_pumpIn, s_pumpOut, ...
@@ -336,8 +333,8 @@ end
 
 % =========================================================================
 function a = struct2array_compat(s)
-% Flattens the sigma struct into a row vector so it can be summed and
-% sorted. Assumes every field is a scalar, which holds for R.sigma.
+% Flattens the sigma struct into a row vector so it can be summed and sorted.
+% Assumes every field is a scalar, which holds for R.sigma.
     c = struct2cell(s);
     a = cell2mat(c(:))';
 end
@@ -346,11 +343,10 @@ end
 function [T, idx] = buildStateTable(cfg, P, hIn, sIn, segIn, segOut, ...
     sSegIn, sSegOut, segExitP, hRhIn, hRhOut, sRhIn, sRhOut, Prh_used, ...
     hpIn, hpOut, spIn, spOut, pumpFrom, pumpTo, segFrac, pumpFrac, fracRh)
-% Builds the state table IN FLOW ORDER, starting at the condenser exit and
-% walking the whole loop back round to it. Since the order is the flow
-% order, the row index doubles as the state number on the P-v, T-v and T-s
-% diagrams - state k connects to state k+1, and the last wraps back to
-% state 1. plotCycle.m relies on that, so the rows must not be reordered.
+% State table IN FLOW ORDER, starting at the condenser exit and walking the loop
+% back round. Row index doubles as the state number on the diagrams - row k
+% flows into row k+1, last wraps to 1. plotCycle relies on that, so do not
+% reorder the rows.
 
 % One array per column, grown a row at a time by addState below
 Loc = {};  Pv = []; Tv = []; Hv = []; Sv = []; Xv = []; Vv = []; Fv = [];
@@ -358,12 +354,12 @@ Loc = {};  Pv = []; Tv = []; Hv = []; Sv = []; Xv = []; Vv = []; Fv = [];
 nP = numel(pumpFrom);
 
 % Row numbers of the two states that sit either side of each heater
-idx.ext     = nan(1, cfg.N);   % where the bleed leaves the turbine
-idx.fwhExit = nan(1, cfg.N);   % where it comes back out as saturated liquid
+idx.ext     = nan(1, cfg.N);    % where the bleed leaves the turbine
+idx.fwhExit = nan(1, cfg.N);    % where it comes back out as saturated liquid
 
-% Feedwater side: condenser exit, then each pump inlet/outlet pair. A pump
-% inlet doubles as the exit of the condenser or the heater feeding it, so
-% those are one state and not two.
+% Feedwater side: condenser exit, then each pump inlet/outlet pair. A pump inlet
+% doubles as the exit of the condenser or the heater feeding it, so those are
+% one state and not two.
 for j = 1:nP
     if j == 1
         inLab = 'condenser exit / pump1 in';
@@ -386,11 +382,11 @@ end
 addState('superheater exit / turbine in', cfg.Psg, hIn, sIn, 1);
 iTurbIn = numel(Pv);
 
-% Steam side: one row per segment exit, with the reheater exit slotted in
-% right after the segment that fed it
+% Steam side: one row per segment exit, with the reheater exit slotted in right
+% after the segment that fed it
 for k = 1:numel(segOut)
-    % Which extraction, if any, is taken at this segment exit? Named idx2
-    % so it does not collide with the idx struct of row numbers above.
+    % Which extraction, if any, is taken at this segment exit? Named idx2 so it
+    % does not collide with the idx struct of row numbers above.
     idx2 = find(abs(cfg.Pext - segExitP(k)) < 1e-6, 1);
     if k == numel(segOut)
         lab = 'LP turbine exhaust / condenser in';
@@ -402,19 +398,17 @@ for k = 1:numel(segOut)
     addState(lab, segExitP(k), segOut(k), sSegOut(k), segFrac(k));
     if ~isempty(idx2), idx.ext(idx2) = numel(Pv); end
 
-    % The reheater carries fracRh, NOT segFrac(k). Any bleed taken at the
-    % reheat pressure leaves before the steam reaches the reheater, so the
-    % two differ whenever the reheat shares a pressure with an extraction.
+    % The reheater carries fracRh, NOT segFrac(k). Any bleed taken at the reheat
+    % pressure leaves before the steam reaches the reheater, so the two differ
+    % whenever the reheat shares a pressure with an extraction.
     if ~isnan(Prh_used) && abs(segExitP(k)-Prh_used) < 1e-6
         addState('reheater exit', Prh_used, hRhOut, sRhOut, fracRh);
     end
 end
 
-% Renumber so state 1 is the steam generator exit, which is how we number
-% the cycle everywhere else: the steam path runs 1 -> condenser, then the
-% feedwater train carries on back to the steam generator. This is only a
-% rotation, so "row k flows into row k+1, and the last wraps to row 1"
-% still holds and plotCycle keeps working unchanged.
+% Rotate so state 1 is the steam generator exit, which is how we number the
+% cycle everywhere else. Only a rotation, so "row k flows into row k+1" still
+% holds and plotCycle keeps working.
 ord = [iTurbIn:numel(Pv), 1:iTurbIn-1];
 Loc = Loc(ord);  Pv = Pv(ord);  Hv = Hv(ord);  Sv = Sv(ord);  Fv = Fv(ord);
 
@@ -423,8 +417,8 @@ newPos(ord) = 1:numel(ord);
 idx.ext(~isnan(idx.ext))         = newPos(idx.ext(~isnan(idx.ext)));
 idx.fwhExit(~isnan(idx.fwhExit)) = newPos(idx.fwhExit(~isnan(idx.fwhExit)));
 
-% Temp, quality and specific volume of each state, backed out from (P,h)
-% once at the end. v is what the P-v and T-v diagrams are plotted against.
+% Temp, quality and specific volume of each state, backed out from (P,h) once at
+% the end. v is what the P-v and T-v diagrams are plotted against.
 for n = 1:numel(Pv)
     Tv(n) = P.T_ph(Pv(n), Hv(n));
     Xv(n) = P.x_ph(Pv(n), Hv(n));
@@ -437,10 +431,9 @@ T = table((1:numel(Pv))', Loc(:), Pv(:), Tv(:), Vv(:), Hv(:), Sv(:), ...
 
     % ---------------------------------------------------------------------
     function addState(loc, p, h, s, f)
-    % Appends one row to the column arrays above. NESTED on purpose - it
-    % shares the parent workspace, so it can actually grow those arrays.
-    % An anonymous function cannot, since it captures by value and would
-    % just be writing to its own copies.
+    % Appends one row to the arrays above. NESTED on purpose - it shares the
+    % parent workspace so it can actually grow them. An anonymous function
+    % captures by value and would write to its own copies.
         Loc{end+1} = loc;
         Pv(end+1)  = p;
         Hv(end+1)  = h;

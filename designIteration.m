@@ -1,51 +1,40 @@
 %% MECH 200 final project - how we got to the final design
-% Every number established in cycleConfig.m came from iteration using this 
-% script. Each stage in this script starts from the cycle we had at the 
-% end of the last stage and changes exactly ONE thing.
+% Every number established in cycleConfig.m came from iteration using this
+% script. Each stage in this script starts from the cycle we had at the end of
+% the last stage and changes exactly ONE thing.
 %
-% Ultimately, through this iteration, we found that almost none of the
-% values we control were optima. The cycle wants more pressure and more
-% temperature essentially forever, so nearly every number in the config is
-% a LIMIT we imposed rather than a peak we climbed to. We identify each
-% limit and justify its value here and in our report. The exceptions are
-% the reheat and extraction pressures, which DO have interior optima, and
-% which are covered in Stages 7 and 6 respectively.
+% The big finding: almost none of the values we control are optima. The cycle
+% wants more pressure and more temperature basically forever, so nearly every
+% number in the config is a LIMIT we imposed rather than a peak we climbed to.
+% Exceptions are the reheat and extraction pressures, which DO have interior
+% optima - Stages 7 and 6.
 %
-% In this document we build the architecture and choose rough but
-% defensible numbers for each variable, using coarse sweeps and standard
-% design rules. We are looking for the SHAPE of the cycle: how each
-% variable affects it, which limit stops it, and what the arrangement
-% should be.
+% We are after the SHAPE of the cycle here: how each variable moves it, which
+% limit stops it, what the arrangement should be. Coarse sweeps and standard
+% design rules, nothing claimed optimal to four decimals. runStudy.m does the
+% fine-tuning.
 %
-% We are NOT fine-tuning. Nothing in this file is claimed to be optimal to
-% the fourth decimal, and no formal optimization happens here. The design
-% that comes out of this document is a starting point, and runStudy.m is
-% where it gets swept properly and handed to a constrained optimizer.
-%
-% Run sections individually (ctrl+enter). Requires XSteam.m on the path.
+% Run sections individually (ctrl+enter).
 clear; clc;
 
 %% ---- Stage 0: simple Rankine cycle -------------------------------------
-% We build a textbook Rankine with four components: pump, steam generator, turbine, 
-% condenser. No superheat, no reheat, and no feedwater heating. Saturated 
-% vapor enters the turbine. Steam generator pressure picked as a round starting 
-% number, nothing more.
+% Textbook Rankine, four components: pump, steam generator, turbine, condenser.
+% No superheat, no reheat, no feedwater heating. Saturated vapor into the
+% turbine, steam generator pressure picked as a round number.
 %
-% By starting here, we create a cycle that we could draw immediately, and
-% every later step exists to improve its efficiency/fix something wrong with 
-% it.
+% Something we could draw on day one. Every later stage fixes something wrong
+% with it.
 
 P  = steamProps();
 
-% Kept just under 10 MPa on purpose. XSteam only defines its
-% high-temperature region (800-2000 degC) BELOW 10 MPa, so at exactly
-% 10000 kPa the Stage 1 sweep dies at 800 degC and cannot reach the
-% reservoir temperature at all.
+% Just under 10 MPa on purpose. XSteam only defines its high temperature region
+% (800-2000 degC) BELOW 10 MPa, so at exactly 10000 the Stage 1 sweep dies at
+% 800 degC and never reaches the reservoir.
 Psg0 = 9000;
 
-% Turbine inlet is dry saturated vapor. We nudged it just past Tsat because
-% we found that XSteam's h_pT is ambiguous exactly on the saturation line - 
-% at Tsat it cannot tell which side of the dome we mean, and hands back NaN.
+% Dry saturated vapor into the turbine. Nudged just past Tsat because h_pT is
+% ambiguous exactly on the saturation line - it cannot tell which side of the
+% dome we mean and hands back NaN.
 Tsat0 = P.Tsat(Psg0);
 
 cfg0 = cycleConfig('Psg',Psg0, 'Tmax',Tsat0+0.1, 'Pext',[], 'Prh',[]);
@@ -63,25 +52,19 @@ fprintf('  x_exit = %.4f  <-- %.0f%% of the turbine exhaust is liquid water\n', 
     R0.x_exit, 100*(1-R0.x_exit));
 fprintf('  states = %d   <-- assignment needs at least 9\n', height(R0.states));
 
-% Two problems with this cycle jump out immediately. First, the state count
-% does not meet the project requirement. Second, the 28% moisture is a
-% physical problem with the system: the textbook states that it is common
-% practice to maintain 90% quality at turbine exit, so we must adjust our
-% cycle accordingly (done in Stage 3).
+% Two problems jump out. State count does not meet the requirement, and 28%
+% moisture is a real physical problem - the textbook wants 90% quality at
+% turbine exit. Stage 3 deals with the second one.
 
 %% ---- Stage 1: add superheat, then look for a reason to stop ------------
-% Superheating raises the average temperature we add heat at, so it should
-% raise efficiency. The question is not whether to superheat - it is how
-% much, and nothing so far tells us where to stop, other than the
-% reservoir temperature of 1950 degC.
-%
-% As such, we sweep Tmax and look for a peak.
+% Superheat raises the average temperature of heat addition, so efficiency
+% should go up. Question is how much, and nothing so far tells us where to stop
+% short of the 1950 degC reservoir. Sweep Tmax and look for a peak.
 
-% Start clear of Tsat(Psg0) rather than at a fixed 300 degC. Below the
-% saturation line h_pT hands back compressed LIQUID, and expanding that
-% through a turbine produces a meaningless first point and a kink where the
-% sweep crosses into steam. Rounded up to a multiple of 50 so the readouts
-% below still land on exact sweep values.
+% Start clear of Tsat, not a fixed 300 degC. Below saturation h_pT hands back
+% compressed LIQUID, which gives a garbage first point and a kink where the
+% sweep crosses into steam. Rounded to 50 so the readouts below land on real
+% sweep values.
 Tsweep  = ceil((Tsat0 + 5)/50)*50 : 50 : 1950;
 etaT    = nan(size(Tsweep));
 xT      = nan(size(Tsweep));
@@ -104,29 +87,24 @@ fprintf('  Tmax  600 degC:  eta = %.4f\n', etaT(Tsweep==600));
 fprintf('  Tmax 1200 degC:  eta = %.4f\n', etaT(Tsweep==1200));
 fprintf('  monotonic increasing? %d\n', all(diff(etaT(~isnan(etaT))) > 0));
 
-% Through this sweep, we found that there is no peak. Efficiency climbs the
-% whole way to the reservoir temperature and would keep climbing if the 
-% reservoir were hotter. The first and second laws are satisfied perfectly 
-% with a 1900 degC turbine inlet.
+% No peak. Efficiency climbs all the way to the reservoir and would keep going
+% if the reservoir were hotter - both laws are satisfied fine with a 1900 degC
+% turbine inlet.
 %
-% As such, if the model has no interior optimum then our limit CANNOT come
-% from thermodynamics. For turbine inlet temperature we therefore impose a
-% materials limit. According to Fundamentals of Engineering Thermodynamics
-% by Moran and Shapiro, the highest steam temperature allowed at the
-% turbine inlet is about 620 degC.
+% No interior optimum means the limit CANNOT be thermodynamic, so we impose a
+% materials one. Moran and Shapiro put the turbine inlet ceiling around 620
+% degC.
 %
-% -> cfg.Tmax = 620 is a MATERIALS limit, which we cite in the assumptions
-% list. It is not a thermodynamic result and we should not present it as
-% one.
+% As such, cfg.Tmax = 620 is a MATERIALS limit, cited in the assumptions list.
+% Not a result, and we do not present it as one.
 
 %% ---- Stage 2: raise steam generator pressure, and watch the exhaust ----
-% Same logic, next variable. Raising Psg raises Tsat, which raises the
-% average temperature of heat addition, so efficiency should improve again.
+% Same logic, next variable. Raising Psg raises Tsat, which raises the average
+% temperature of heat addition, so efficiency should improve again.
 
-% Tmax and the quality floor are read from the config rather than typed in
-% here, so this sweep and the reheated one in Stage 4 are guaranteed to be
-% run at the same temperature - otherwise the two curves get plotted on the
-% same axes without being comparable.
+% Tmax and the floor come from the config, not typed here, so this sweep and the
+% reheated one in Stage 4 run at the same temperature. They end up on the same
+% axes.
 cfgD = cycleConfig();
 
 PsgSweep = 1000:500:22000;
@@ -150,25 +128,21 @@ for psg = [2000 8000 12000 16000 22000]
     fprintf('  Psg = %5d kPa:  eta = %.4f   x_exit = %.4f\n', psg, etaP(i), xP(i));
 end
 
-% Efficiency still climbs, but this time something else moves with it. The
-% exhaust gets wetter the whole way: 0.98 at 2 MPa down to 0.84 at 22 MPa.
-% We did not put that tradeoff in - it falls out of the shape of the dome.
-% Higher Psg means the expansion starts further left on the T-s diagram, so
-% it lands deeper inside the dome.
+% Efficiency still climbs, but the exhaust gets wetter the whole way: 0.98 at 2
+% MPa down to 0.84 at 22 MPa. We did not put that tradeoff in, it falls out of
+% the dome - higher Psg starts the expansion further left, so it ends up deeper
+% inside.
 %
-% This is the point in the project where the moisture question became
-% unavoidable, and we had to go find out whether it mattered.
+% This is where moisture became unavoidable.
 
 %% ---- Stage 3: Exploring exhaust quality --------------------------------
-% Nothing in the first or second law forbids a wet exhaust - Stage 0 ran at
-% x = 0.72 and every conservation check in cycleSolve passed. The limit is
-% mechanical rather than thermodynamic, since wet steam erodes the last
-% stage of turbine blades.
+% Neither law forbids a wet exhaust - Stage 0 ran at x = 0.72 and every check in
+% cycleSolve passed. The limit is mechanical: wet steam erodes the last stage
+% blades.
 %
-% The textbook gives 0.9 as the widely accepted lower limit on exhaust
-% quality, so we take that as our floor. This is an ASSUMPTION imposed from
-% outside rather than something our model produced, so it needs a citation.
-% Stage 9 comes back to check how much the finished design leans on it.
+% Textbook gives 0.9 as the accepted floor, so we take it. An ASSUMPTION from
+% outside, not something our model produced, so it needs a citation. Stage 9
+% checks how much the finished design leans on it.
 
 fprintf('\nSTAGE 3 - where the no-reheat cycle runs out of room\n');
 iBad = find(xP < cfgD.xmin, 1);     % first sweep point under the floor
@@ -178,29 +152,23 @@ fprintf('  so without reheat we cannot get past about %.1f MPa.\n', ...
     PsgSweep(iBad)/1000);
 
 %% ---- Stage 4: reheat, and how far it lets the steam gen pressure go ------
-% Stage 2 currently has us stuck: we want high Psg for efficiency, but high 
-% Psg soaks the exhaust. We use reheat to improve our system; by expanding 
-% partway, take the steam back out to the steam generator, heat it to Trh again, and 
-% finish the expansion from a much drier starting point.
+% Stage 2 leaves us stuck: we want high Psg, but high Psg soaks the exhaust.
+% Reheat gets around it - expand partway, send the steam back to the steam
+% generator, heat to Trh, finish the expansion from a drier start.
 %
-% Reheat needs a temperature and a pressure, and we do not know either yet.
-% For the temperature we reuse Tmax, since the reheater sits in the same
-% steam generator as the superheater and is built from the same materials, so it
-% inherits the Stage 1 limit. Stage 5 checks that rather than asserting it.
+% Reheat needs a temperature and a pressure and we have neither yet. Temp is
+% Tmax reused, since the reheater sits in the same steam generator and is built
+% from the same materials, so it inherits the Stage 1 limit (Stage 5 checks that
+% instead of asserting it). Pressure we do not commit to yet - sweep the whole
+% Psg range at THREE reheat fractions at once, so nothing here rests on a number
+% we have not justified. Stage 7 picks it.
 %
-% For the pressure we refuse to commit yet. Instead of picking one Prh we
-% sweep the whole steam generator pressure range at SEVERAL reheat fractions at
-% once, so nothing we conclude here depends on a number we have not
-% justified. Stage 7 picks the actual value.
-%
-% We then re-run the Stage 2 sweep with reheat on and plot it on the same
-% axes as the dry one, so the improvement shows across the whole pressure
-% range rather than at one point we chose in advance.
+% Then re-run the Stage 2 sweep with reheat on, same axes as the dry one.
 
 cfgD = cycleConfig();               % one source of truth for Tmax and xmin
 fracs = [0.15 0.22 0.30];           % Prh as a fraction of Psg
-PsgSweep2 = 4000:500:22000;          % wider than Stage 2 - reheat unlocks it
-etaP2 = nan(numel(fracs), numel(PsgSweep2));  % one row per reheat fraction
+PsgSweep2 = 4000:500:22000;         % wider than Stage 2 - reheat unlocks it
+etaP2 = nan(numel(fracs), numel(PsgSweep2)); % one row per reheat fraction
 xP2   = nan(numel(fracs), numel(PsgSweep2));
 
 for m = 1:numel(fracs)
@@ -212,15 +180,14 @@ for m = 1:numel(fracs)
     end
 end
 
-% One line per reheat fraction on both axes, so it is obvious the
-% conclusion does not depend on which fraction we picked. Legend goes below
-% the axes because seven entries will not fit inside them.
+% One line per fraction on both axes, so it is obvious the conclusion does not
+% depend on which one we picked. Legend below the axes - seven entries will not
+% fit inside.
 figure('Name','stage 4 - reheat vs no reheat');
 lbl = arrayfun(@(f) sprintf('P_{rh} = %.2fP_{sg}', f), fracs, 'uni',0);
 
-% The three reheat curves sit close together, so we separate them by marker
-% rather than by color - yyaxis forces one color per side, which otherwise
-% makes all three lines on an axis look identical.
+% Curves sit close together, so separate them by marker not color - yyaxis
+% forces one color per side and all three end up looking identical.
 mk = {'o','s','^'};
 
 yyaxis left
@@ -269,21 +236,18 @@ end
 fprintf('  worst quality anywhere in the reheated sweep = %.4f (floor %.2f)\n', ...
     min(xP2(:)), cfgD.xmin);
 
-% Two results come out of this.
+% Two results.
 %
-% First, reheat helps quality far more than efficiency. It lifts x clear of
-% the floor at EVERY steam generator pressure, not just at one convenient point, and
-% the efficiency gain is a bonus. This is why reheat is usually presented
-% as a fix for the moisture problem rather than the efficiency problem.
+% 1. Reheat is a quality lever far more than an efficiency lever. It lifts x
+%   clear of the floor at EVERY Psg, not just one convenient point, and the
+%   efficiency gain is a bonus.
 %
-% Second, the moisture ceiling from Stage 3 is gone. Efficiency is still
-% climbing at the top of the sweep and quality never approaches the floor
-% for any of the three fractions, so moisture no longer tells us where to
-% stop and we have to find whatever does.
+% 2. The Stage 3 moisture ceiling is gone. Efficiency still climbing at the top
+%   of the sweep, quality never near the floor for any fraction. So moisture no
+%   longer tells us where to stop and we need whatever does.
 %
-% That turns out to be the critical point. Above it there is no boiling and
-% no vapor dome to cross, so the cycle stops being subcritical Rankine at
-% all - and the dome collapses well before we reach it:
+% That turns out to be the critical point - no dome above it, so it stops being
+% subcritical Rankine. And the dome collapses well before we get there:
 
 fprintf('\n  vapor dome width at the steam generator pressure\n');
 fprintf('  critical pressure, read from the steam tables = %.0f kPa\n', P.Pcrit);
@@ -293,19 +257,14 @@ for psg = [8000 16000 20000 22000]
         psg, P.Tsat(psg), P.hg(psg)-P.hf(psg), P.sg(psg)-P.sf(psg));
 end
 
-% As well as being efficient, our cycle has to be clearly drawable, since
-% the assignment requires P-v, T-v and T-s diagrams showing the process
-% crossing the vapor dome. At 16 MPa the steam generator crosses 931 kJ/kg of latent
-% heat, which draws cleanly. At 22 MPa it is 142 kJ/kg, and at 22.06 MPa
-% only 38, by which point the crossing is too narrow to read on a printed
-% plot.
+% The cycle also has to be drawable - the assignment wants all three diagrams
+% showing the dome crossing. 931 kJ/kg of latent heat at 16 MPa draws cleanly,
+% 142 at 22 MPa, 38 at 22.06. By then it is unreadable on a printed plot.
 %
-% So we need a rule for how narrow a crossing we will still draw. We write
-% it in entropy, since the T-s diagram is the tightest of the three, and
-% after several test plots we settled on the two-phase region spanning at
-% least cfg.sfgMin = 1.0 kJ/kg-K. That is a judgment about a figure and
-% nothing more, which is why it lives in the config as one named number
-% instead of being buried inside a pressure.
+% So we need a rule for how narrow a crossing we will still draw. Written in
+% entropy since T-s is the tightest of the three, and after a few test plots we
+% settled on cfg.sfgMin = 1.0 kJ/kg-K. A judgment about a figure, nothing more,
+% which is why it is one named number in the config.
 
 pscan = 12000:25:22000;
 sfgscan = arrayfun(@(p) P.sg(p) - P.sf(p), pscan);  % dome width vs pressure
@@ -318,20 +277,15 @@ iOurs = find(PsgSweep2 == cfgD.Psg);
 fprintf('  building at %.0f kPa instead of that ceiling costs %.4f eta\n', ...
     cfgD.Psg, etaP2(2,iCeil) - etaP2(2,iOurs));
 
-% -> cfg.Psg = 16000 is a DELIVERABLE limit rather than a thermodynamic
-%    one, and it is the one number in this design we are deliberately NOT
-%    taking to its best value. The dome width rule above sets the hard
-%    ceiling and we build below it, so the T-s crossing stays comfortably
-%    drawable. The line above prints exactly what that margin costs us.
+% As such, cfg.Psg = 16000 is a DELIVERABLE limit, and the one number we
+% deliberately do NOT take to its best value. Dome width sets the ceiling and we
+% build below it so the T-s crossing stays drawable. The line above prints
+% exactly what that costs us.
 
 %% ---- Stage 5: how hot should the reheat be? ---------------------------
-% Trh is a separate knob from Tmax, since the reheater is its own heat
-% exchanger and in principle we could reheat to a different temperature
-% than we superheat to. We sweep it and see which way it pushes.
-%
-% Stage 4 assumed Trh = Tmax and leaned on the materials argument to
-% justify it. This is where we check that assumption instead of leaving it
-% asserted.
+% Trh is its own knob - the reheater is a separate heat exchanger, so in
+% principle we could reheat to a different temperature than we superheat to.
+% Stage 4 just assumed Trh = Tmax. Check it here instead of asserting.
 
 Trhsweep = 300:25:800;
 etaR = nan(size(Trhsweep));  xR = nan(size(Trhsweep));
@@ -354,54 +308,39 @@ for T = [350 450 550 600 700]
     fprintf('  %6d %8.4f %8.4f\n', T, etaR(i), xR(i));
 end
 
-% Looking at the two columns side by side, over 350 -> 700 degC the
-% efficiency moves 0.399 -> 0.424, about 2.5 points, while the quality
-% moves 0.837 -> 0.993, about 16 points. Much like the reheat fraction,
-% Trh is a QUALITY knob far more than an efficiency knob, which is the same
-% conclusion Stage 4 reached about reheat in general.
+% Over 350 -> 700 degC efficiency moves 0.399 -> 0.424, about 2.5 points, while
+% quality moves 0.837 -> 0.993, about 16. Same story as Stage 4 - Trh is a
+% QUALITY knob far more than an efficiency one.
 %
-% We also see that a cold reheat is worse than useless for us: below about
-% Trh = 460 degC the exhaust is back under the 0.90 floor, so we have paid
-% for a whole extra heat exchanger to fix nothing.
+% Cold reheat is worse than useless. Below about 460 degC the exhaust is back
+% under the floor and we paid for a whole extra heat exchanger to fix nothing.
 %
-% This is the same story as Stage 1 - there is no peak, so the ceiling has
-% to come from materials. The reheater sits in the same steam generator as
-% the superheater and is built from the same alloys, so it should inherit
-% the same limit.
+% No peak again, so the ceiling comes from materials. Same steam generator, same
+% alloys, same limit.
 %
-% -> cfg.Trh = 620 = cfg.Tmax, for the same reason. This is not a
-%    coincidence, and it is not an independent choice.
+% As such, cfg.Trh = 620 = cfg.Tmax. Not a coincidence and not an independent
+% choice.
 
 %% ---- Stage 6: the feedwater heaters - how many, and where -------------
-% We now turn to regeneration, which attacks a different loss to reheat.
-% The most taxing part of the steam generator's job is dragging cold feedwater past 
-% saturation, because that heat goes in at low temperature. Bleeding steam
-% out of the turbine to preheat the feedwater moves that duty out of the
-% steam generator and into a mixing chamber, which raises the average temperature at
-% which we add heat and so raises the efficiency of our cycle.
+% Regeneration attacks a different loss to reheat. Dragging cold feedwater up to
+% saturation is the worst part of the steam generator's job, since that heat goes
+% in at low temperature. Bleed steam off the turbine to preheat it instead and
+% the average temperature of heat addition goes up.
 %
-% We settle two questions together here, since neither makes sense alone:
-% how many heaters we use, and what pressure each one bleeds at. We cannot
-% compare counts fairly without first setting a placement rule, otherwise
-% we are only comparing how well we guessed the pressures.
+% How many heaters and at what pressures, settled together - counts mean nothing
+% without a placement rule.
 %
-% WHERE THE HEATERS CAN SIT
-% The feedwater climbs from Tcond up to Tsat(Psg) before it starts boiling,
-% and that is the top of our range. Past that point the heat goes into
-% boiling at constant temperature, which is the steam generator's job. An
-% open heater leaves as a saturated liquid by design, so every heater has
-% to sit below that line.
+% WHERE THEY CAN SIT
+% The feedwater climbs Tcond -> Tsat(Psg) before it boils, so that is the range.
+% Open heaters leave as saturated liquid, so all of them sit below that line. N
+% heaters cut the climb into N+1 steps and the last is always the steam
+% generator's - a heater at Tsat(Psg) would bleed steam that had passed through
+% no turbine at all.
 %
-% N heaters cut the climb into N+1 steps, and the last step always belongs
-% to the steam generator. A heater sitting at Tsat(Psg) would have to bleed
-% steam at the steam generator pressure, which has passed through no
-% turbine and therefore saves us nothing.
-%
-% We space the heaters evenly in SATURATION TEMPERATURE rather than evenly
-% in pressure, since the heaters exist to close a temperature gap. The
-% saturation curve is steep enough that equal pressure steps come out
-% wildly unequal in temperature. Converting back is easy, as a saturated
-% state has one degree of freedom, so fixing T fixes P.
+% Space them evenly in SATURATION TEMPERATURE, not pressure, since they exist to
+% close a temperature gap and the saturation curve is steep enough that equal
+% pressure steps come out wildly unequal in temperature. Converting back is easy
+% - a saturated state has one degree of freedom.
 
 Tc = 25;  Tb = P.Tsat(cfgD.Psg);     % bottom and top of the feedwater climb
 Pc = P.Psat(Tc);
@@ -419,14 +358,13 @@ fprintf('  even in TEMPERATURE: [%6.1f %6.1f] degC -> P    [%.0f %.0f] kPa\n', .
     fliplr(Tc + (1:2)*(Tb-Tc)/3), eqTsat(2));
 
 % HOW MANY HEATERS
-% Each heater we add gives back less than the one before, and each one is
-% another vessel, pump and control loop, so we compare counts and stop
-% where the efficiency curve flattens. We hold the reheat at 22% of Psg for
-% this comparison, which is the middle of the band Stage 4 showed to be
-% safe on quality. This is a placeholder rather than a decision, and
-% Stage 7 sweeps Prh properly once the heaters are in place.
+% Each heater gives back less than the one before, and each is another vessel,
+% pump and control loop. Compare counts, stop where it flattens. Reheat held at
+% 22% of Psg here - middle of the band Stage 4 found safe on quality. A
+% placeholder, not a decision; Stage 7 sweeps it properly once the heaters are
+% in.
 
-PrhProv = round(0.22*cfgD.Psg/100)*100;   % provisional reheat pressure
+PrhProv = round(0.22*cfgD.Psg/100)*100; % provisional reheat pressure
 
 nH = 0:4;
 etaH = nan(size(nH));  xH = nan(size(nH));  stH = nan(size(nH));
@@ -445,9 +383,9 @@ for k = 1:numel(nH)
     if k > 1, fprintf(' %+9.4f', etaH(k)-etaH(k-1)); end
     fprintf('\n');
 
-    % Same counts, but with the reheat sitting on the top extraction. Stage
-    % 4 flagged that shared tap as something worth having, and the state
-    % count it produces turns out to decide this stage.
+    % Same counts with the reheat sitting on the top extraction. Stage 4 flagged
+    % that shared tap as worth having, and the state count it produces ends up
+    % deciding this stage.
     if nH(k) >= 1
         rt = cycleSolve(cycleConfig('Psg',cfgD.Psg,'Prh',Pe(1),'Pext',Pe));
         if rt.ok, etaTie(k)=rt.eta; stTie(k)=height(rt.states); end
@@ -470,22 +408,17 @@ legend('\eta','states (reheat separate)','states (shared tap)', ...
        'Location','southeast');
 title('Efficiency and State Count vs Number of Feedwater Heaters');
 
-% The first heater is worth about 3.4 points, the second 1.4, the third 1.2
-% and the fourth 0.5. The curve flattens, but not sharply, so we should not
-% pretend a two-heater cycle matches a three-heater one.
+% Gains: 3.4 points, then 1.4, then 1.2, then 0.5. Flattens, but not sharply, so
+% we should not pretend two heaters matches three.
 %
-% What ultimately decides it for us is the state count. A single heater
-% placed by our rule sits at 1153 kPa, and tying the reheat to it drags the
-% reheat down there as well. This collapses the cycle to 8 states, which
-% fails the assignment outright, and it also puts the reheat far below
-% anything Stage 4 found sensible. Two heaters puts the top extraction at
-% 3341 kPa and gives 11 states, clearing our required state count with
-% margin to spare.
+% State count is what decides it. One heater by our rule sits at 1153 kPa, and
+% tying the reheat to it drags the reheat down there too - 8 states, which fails
+% outright, with the reheat far below anything Stage 4 liked. Two heaters puts
+% the top extraction at 3341 kPa and gives 11 states.
 %
-% -> we choose two heaters. One is not a legal design in the shared tap
-%    arrangement, and three costs a third vessel, pump and control loop for
-%    under a point of efficiency. Three IS more efficient than what we
-%    built, and there is no reason to pretend otherwise.
+% As such, we choose two heaters. One is not legal with the shared tap, and
+% three costs another vessel, pump and control loop for under a point. Three IS
+% more efficient than what we built and we do not pretend otherwise.
 
 % Check the rule against the model: pin the top heater, sweep the low one
 pe2Sweep = 100:25:1500;
@@ -509,33 +442,26 @@ fprintf('\n  swept peak at Pe2 = %d kPa, eta = %.4f\n', pe2Sweep(iE), bestE);
 fprintf('  rule says    %d kPa, eta = %.4f  (costs %.4f)\n', ...
     round(Pheur(2)), etaE(pe2Sweep==300), bestE - etaE(pe2Sweep==300));
 
-% Our rule asks for 291 kPa and the sweep peaks at 250, which is about a
-% third of a percent apart in efficiency. The peak is broad enough that the
-% exact number barely matters, so the rule is doing a good job here.
+% Rule says 291 kPa, sweep peaks at 250. Broad enough that the exact number
+% barely matters, so the rule holds up.
 %
-% One caveat is worth stating. The rule only accounts for the mixing loss
-% inside the heaters, and says nothing about the turbine work we give up by
-% bleeding the steam earlier. These two effects pull in opposite
-% directions, so the true optimum balances both while the rule only knows
-% one side of it. This is exactly why we sweep to check the rule rather
-% than trusting it outright.
+% One caveat: the rule only knows the mixing loss inside the heaters, not the
+% turbine work we give up by bleeding earlier. Those pull opposite ways, so the
+% true optimum balances both while the rule only sees one side. Which is why we
+% sweep to check it instead of trusting it.
 %
-% -> Pext = [3500 300] kPa, which is our rule's [3341 291] rounded to
-%    reasonable numbers, and it still leaves room for our optimizer. The
-%    rounding costs us a ten-thousandth of a point.
+% As such, Pext = [3500 300] kPa, the rule's [3341 291] rounded off. Costs a
+% ten-thousandth of a point.
 
 Pdesign = [3500 300];
 
 %% ---- Stage 7: at what pressure should we reheat? ----------------------
-% We found that Prh is one of the few numbers here that IS a genuine
-% interior optimum. Too high and the reheat happens before the steam has
-% expanded enough to need it. Too low and the reheated steam has almost
-% no expansion left to do, so the extra heat mostly leaves through the
-% condenser.
+% Prh is one of the few numbers here that IS a real interior optimum. Too high
+% and the reheat happens before the steam needs it, too low and there is no
+% expansion left, so the extra heat just leaves through the condenser.
 %
-% We sweep it twice: once on the bare cycle from Stage 4, and once with the
-% two heaters from Stage 6 pinned in place. Running both is what shows the
-% answer depends on the heaters being there.
+% Swept twice: bare cycle from Stage 4, then with the Stage 6 heaters pinned.
+% Both, because the answer depends on the heaters being there.
 
 prhSweep = 750:250:8000;
 etaRh = nan(size(prhSweep));  xRh = nan(size(prhSweep));
@@ -545,9 +471,9 @@ for n = 1:numel(prhSweep)
 end
 [bestNo, iNo] = max(etaRh);         % peak on the bare cycle
 
-% Same sweep with the heaters pinned, so Prh is the only thing moving. In
-% the final design Prh and Pext(1) are the same number, so sweeping the
-% config variable alone would move two things at once.
+% Heaters pinned so Prh is the only thing moving. Prh and Pext(1) are the same
+% number in the final design, so sweeping the config variable alone would move
+% two things at once.
 etaRh2 = nan(size(prhSweep));
 for n = 1:numel(prhSweep)
     r = cycleSolve(cycleConfig('Psg',cfgD.Psg,'Prh',prhSweep(n), ...
@@ -565,7 +491,7 @@ legend('no heaters','with 2 heaters fixed','Location','southeast');
 title('Efficiency vs Reheat Pressure');
 
 % How wide is the top of that peak? Anything within 0.0005 of the best is
-% indistinguishable for our purposes, so find the band rather than a point.
+% indistinguishable to us, so find the band, not a point.
 flat = prhSweep(etaRh2 > bestWith - 0.0005);
 
 fprintf('\nSTAGE 7 - reheat pressure\n');
@@ -578,37 +504,31 @@ fprintf('  within 0.0005 of that peak: Prh = %d to %d kPa\n', ...
 fprintf('  our choice %d kPa sits inside that band: %d\n', ...
     Pdesign(1), Pdesign(1) >= min(flat) && Pdesign(1) <= max(flat));
 
-% We get three results out of this sweep.
+% Three results.
 %
-% 1. The optimum MOVES once the heaters are in place, from about 1750 kPa
-%    to about 2750 kPa. This is because regeneration is already handling
-%    the low temperature end of the heat addition, which frees the reheat
-%    to sit higher. Sweeping Prh on the bare cycle and never revisiting it
-%    would have left us at the wrong number, which is why we run this stage
-%    after Stage 6 rather than before it.
+% 1. The optimum MOVES once the heaters are in, 1750 -> 2750 kPa. Regeneration
+%   is already covering the low temperature end, which frees the reheat to sit
+%   higher. Sweeping on the bare cycle and never revisiting would have left us
+%   at the wrong number - which is why this stage runs after Stage 6 and not
+%   before.
 %
-% 2. The peak is very flat, so this is not a number worth agonizing over,
-%    and we should not claim it to four figures.
+% 2. The peak is very flat. Not worth agonizing over, and not a number to claim
+%   to four figures.
 %
-% 3. Because it is that flat, we can spend the freedom elsewhere. Putting
-%    Prh exactly on the high extraction pressure makes the HP turbine
-%    exhaust do double duty as both the reheater inlet and the bleed to the
-%    high heater, so we only need one tap on the turbine casing instead of
-%    two, and the cycle picks up one fewer distinct state.
+% 3. That flatness buys freedom. Put Prh right on the high extraction and the HP
+%   exhaust does double duty as reheater inlet and bleed, so one tap on the
+%   casing instead of two and one fewer state to draw.
 %
-% -> cfg.Prh = 3500 kPa, tied to Pext(1). The check above confirms that it
-%    lands inside the flat band, so the shared tap costs us essentially
-%    nothing.
+% As such, cfg.Prh = 3500 kPa, tied to Pext(1). The check above confirms it
+% lands inside the flat band, so the shared tap costs essentially nothing.
 
 %% ---- Stage 8: the ordering - where does reheat sit? ------------------
-% Everything above fixed the numbers. Here we check the ARRANGEMENT, which
-% is a separate question: given one reheat and two bleeds, in what order do
-% they happen down the expansion?
+% Numbers are fixed. Now the ARRANGEMENT: given one reheat and two bleeds, what
+% order do they come in down the expansion?
 %
-% We never tell cycleSolve the topology - it infers it from where Prh falls
-% relative to the extraction pressures. Every arrangement below is
-% therefore the same solver run on a different pressure vector, which makes
-% this as clean a comparison as we can get, since nothing else changes.
+% We never tell cycleSolve the topology, it works it out from where Prh falls
+% relative to Pext. So every row below is the same solver on a different
+% pressure vector, nothing else changing.
 
 V = {};
 V{end+1} = struct('name','reheat = high extraction (shared tap)', ...
@@ -635,13 +555,12 @@ for k = 1:numel(V)
     % Solve cycle
     r = cycleSolve(c);
 
-    % Print the pressures alongside the results, otherwise the table says
-    % which arrangement won without saying what the arrangement actually was
+    % Print the pressures too, otherwise the table says which arrangement won
+    % without saying what it actually was
     if isempty(c.Prh), rhStr = 'none'; else, rhStr = sprintf('%d', c.Prh); end
     exStr = ['[' strtrim(sprintf('%d ', c.Pext)) ']'];
 
-    % If cycle is solvable, print important info. The state count matters
-    % here too - the assignment sets a floor of 9.
+    % Print if it solves. State count matters here too, floor of 9.
     if r.ok
         fprintf('%-38s %7s %-16s %8.4f %8.4f %8.1f %7d\n', ...
             V{k}.name, rhStr, exStr, r.eta, r.x_exit, r.wNet, height(r.states));
@@ -651,29 +570,22 @@ for k = 1:numel(V)
     end
 end
 
-% The ordering tells us three things.
+% Both heaters off the HP side is clearly the worst. Those bleeds are hot,
+% barely-used steam thrown at feedwater that is already nearly saturated.
+% Extraction wants to be TEMPERATURE-MATCHED to the water it heats, same
+% argument as the Stage 6 placement rule.
 %
-% Bleeding both heaters from the HP side is clearly the worst arrangement.
-% Those bleeds are hot, high-quality steam that we have barely used, and we
-% are throwing it at feedwater that is already nearly saturated. The
-% extraction wants to be TEMPERATURE-MATCHED to the water it heats, which
-% is the same argument that produced our placement rule in Stage 6.
+% Everything else lands within a quarter of a point. Another flat direction,
+% like the reheat pressure.
 %
-% Splitting the bleeds either side of the reheat, or pushing both of them
-% to the LP side, all land within a quarter of a point of each other. This
-% is another flat direction, much like the reheat pressure.
+% The shared tap wins, but narrowly, and it wins on hardware not efficiency: one
+% fewer tap on the casing and one fewer state to draw.
 %
-% The shared-tap arrangement wins, but it wins narrowly and it wins on
-% hardware rather than on efficiency: sharing a pressure between the reheat
-% and the high bleed means one fewer tap on the turbine casing and one
-% fewer state to draw.
-%
-% -> we keep the shared tap arrangement, but the margin over the
-%    alternatives is small and we should not overclaim it.
+% As such, we keep the shared tap. Small margin, and we do not overclaim it.
 
 %% ---- Stage 9: the whole progression in one table ---------------------
-% Every stage in one place. Read top to bottom it is the whole argument,
-% since each row fixes something the row above it got wrong.
+% Every stage in one place. Read top to bottom it is the whole argument, since
+% each row fixes something the row above it got wrong.
 
 why = {'starting point - drawn on day one'
        'superheat to the materials ceiling'
@@ -683,8 +595,8 @@ why = {'starting point - drawn on day one'
        'one heater, placed by the rule'
        'two heaters - the design we land on'};
 
-% Tmax comes from the config rather than being repeated seven times, so the
-% progression can never drift away from the design it is supposed to end on
+% Tmax from the config, not typed seven times, so the progression cannot drift
+% away from the design it is supposed to end on
 Tm = cfgD.Tmax;
 cfgs = { cycleConfig('Psg',8000, 'Tmax',P.Tsat(8000)+0.1,'Pext',[],'Prh',[])
          cycleConfig('Psg',8000, 'Tmax',Tm,'Pext',[],'Prh',[])
@@ -706,9 +618,8 @@ fprintf('\nDESIGN PROGRESSION\n');
 disp(storyTable);
 writetable(storyTable, 'designIteration.csv');
 
-% Sanity check against the assignment: every row still has to make 150 MW,
-% which the mass flow column takes care of, and the last row has to clear
-% 9 states and 0.90 quality.
+% Sanity check: every row still makes 150 MW (the mass flow column takes care of
+% that), and the last row has to clear 9 states and 0.90 quality.
 fprintf('THE DESIGN WE HAND ON\n');
 fprintf('  Psg = %d kPa | Prh = %d kPa | Pext = [%d %d] kPa\n', ...
     cfgD.Psg, Pdesign(1), Pdesign);
@@ -717,25 +628,20 @@ fprintf('  Tmax = Trh = %g degC | 2 open FWH | eta = %.4f\n', ...
 fprintf('  states %d (need 9) | x_exit %.4f (need %.2f) | mdot %.1f kg/s\n', ...
     nst(end), xex(end), cfgD.xmin, mdo(end));
 
-% This answers the question Stage 3 left open: how much does the finished
-% design actually lean on the moisture floor we assumed? The exhaust comes
-% out at 0.952 against a floor of 0.90, so the constraint is slack by about
-% 0.05, and any floor between 0.88 and 0.92 gives exactly the same design.
-% The number we were least sure about turns out not to have driven anything.
+% Answers what Stage 3 left open. The exhaust lands at 0.952 against a floor of
+% 0.90, so the constraint is slack by 0.05 and any floor from 0.88 to 0.92 gives
+% the same design. The number we were least sure about did not drive anything.
 %
-% One other thing worth noticing: mass flow goes UP as the cycle gets more
-% efficient, from 90 kg/s to 108. Regeneration buys efficiency by making
-% some of the steam do less work, so we need more total flow to still make
-% 150 MW. A better cycle, but a physically bigger machine.
+% Also worth noticing: mass flow goes UP as the cycle gets more efficient, 90 ->
+% 108 kg/s. Regeneration buys efficiency by making some of the steam do less
+% work, so we need more total flow for the same 150 MW. Better cycle, physically
+% bigger machine.
 %
-% These values go into cycleConfig.m as the defaults. runStudy.m picks them
-% up from there, sweeps around them, and asks a constrained optimizer how
-% much is still on the table.
+% These go into cycleConfig.m as the defaults. runStudy.m takes it from there.
 
 %% ---- Every design variable in one place --------------------------------
-% One table with every value the cycle depends on, so there is a single
-% place to quote from instead of numbers scattered across nine stages.
-% Everything here is read from the config, so it cannot drift out of date.
+% Every value the cycle depends on in one place, read from the config so it
+% cannot drift out of date.
 
 cfgF = cycleConfig();
 RF   = cycleSolve(cfgF);
@@ -772,17 +678,16 @@ disp(varTable);
 writetable(varTable, 'designVariables.csv');
 
 %% ---- Export the Appendix B figures --------------------------------------
-% Saves each stage figure under the number it carries in Appendix B, so the
-% filenames and the figure references match. Painters keeps the lines as
-% vectors so they stay sharp at whatever size we drop them in at.
+% Each stage figure saved under its Appendix B number so the filenames match the
+% references. Painters keeps them as vectors.
 
-figMap = { 'stage 1 - superheat',            'fig_B1_superheat'
-           'stage 2 - steam generator pressure',      'fig_B2_steamGenPressure'
-           'stage 4 - reheat vs no reheat',  'fig_B3_reheatComparison'
-           'stage 5 - reheat temperature',   'fig_B4_reheatTemperature'
-           'stage 6 - heater count',         'fig_B5_heaterCount'
-           'stage 6 - low heater placement', 'fig_B6_lowHeaterPlacement'
-           'stage 7 - reheat pressure',      'fig_B7_reheatPressure' };
+figMap = { 'stage 1 - superheat',               'fig_B1_superheat'
+           'stage 2 - steam generator pressure','fig_B2_steamGenPressure'
+           'stage 4 - reheat vs no reheat',     'fig_B3_reheatComparison'
+           'stage 5 - reheat temperature',      'fig_B4_reheatTemperature'
+           'stage 6 - heater count',            'fig_B5_heaterCount'
+           'stage 6 - low heater placement',    'fig_B6_lowHeaterPlacement'
+           'stage 7 - reheat pressure',         'fig_B7_reheatPressure' };
 
 for k = 1:size(figMap,1)
     fh = findobj('Type','figure','Name',figMap{k,1});
